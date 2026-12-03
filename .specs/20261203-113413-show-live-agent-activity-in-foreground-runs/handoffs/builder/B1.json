@@ -1,0 +1,45 @@
+{
+  "status": "done",
+  "summary": "Foreground runs now publish ordered public activity through Pi's progress callback, including active calls, streaming output, and outcomes. Progress is separate from the handoff. Removed Pi rendering checks. npm run check passed (353 tests).",
+  "acceptanceCriteria": [
+    {
+      "id": "AC1",
+      "probe": "npm run check: run-builder.integration.test.ts checked progress immediately at silent tool start for builder bash: npm test, verifier read: src/chat.ts, and simplifier edit: src/chat.ts.",
+      "probeStatus": "passed"
+    },
+    {
+      "id": "AC2",
+      "probe": "npm run check: the streaming npm test case observed PASS chat.test.ts in running progress before sending the end event.",
+      "probeStatus": "passed"
+    },
+    {
+      "id": "AC3",
+      "probe": "npm run check: the outcome cases asserted completed bash: npm test with 3 passed and failed read: missing.ts with File not found, without a running entry.",
+      "probeStatus": "passed"
+    },
+    {
+      "id": "AC4",
+      "probe": "npm run check: the ordered history case checked Checking chat, completed read: src/chat.ts, export const ready = true;, and running bash: npm test in order at command start.",
+      "probeStatus": "passed"
+    },
+    {
+      "id": "AC5",
+      "probe": "npm run check: the streaming case checked that after partial 1 passed, the final history contained the completed command and exactly one output entry containing both lines, 1 passed and 2 passed.",
+      "probeStatus": "passed"
+    },
+    {
+      "id": "AC6",
+      "probe": "npm run check: executeTask.unit.test.ts ran offline parent and child Pi sessions; progress contained progress-marker-42, while the subsequent parent model context contained the handoff summary and no marker.",
+      "probeStatus": "passed"
+    },
+    {
+      "id": "AC7",
+      "probe": "npm run check: the ordered history case supplied private-marker-17 in a thinking block and checked that all progress excluded it while publishing bash: npm test.",
+      "probeStatus": "passed"
+    }
+  ],
+  "notes": [],
+  "escalations": [],
+  "version": "1.0.0",
+  "specId": "20261203-113413-show-live-agent-activity-in-foreground-runs"
+}

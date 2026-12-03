@@ -1,0 +1,50 @@
+{
+  "version": "1.0.0",
+  "specId": "20261203-113413-show-live-agent-activity-in-foreground-runs",
+  "summary": "Independent verification passed all seven acceptance criteria. `npm run check` passed (fmt, lint, typecheck, 353 tests). Spec-specific probes covered every behavioral table row; a temporary real-session probe confirmed that native Pi tool events stream into the ordered history, that streamed bash output appears while the command runs, that outcomes replace running entries, and that progress text stays out of the main model context.",
+  "acceptanceCriteria": [
+    {
+      "id": "AC1",
+      "probe": "Read src/delegation/createAgentProgress.ts; ran a temporary probe (10 tests) driving createAgentProgress.onEvent. For each row (bash npm test, read src/chat.ts, edit src/chat.ts) an isolated tool_execution_start with no assistant message immediately produced a progress update whose entries were exactly `Running: <tool>: <target>` and included the tool name and target, with no assistant announcement. A real offline child session run through run_builder also published `Running: read: src/chat.ts` and `Running: bash: npm test` at tool start.",
+      "probeStatus": "passed"
+    },
+    {
+      "id": "AC2",
+      "probe": "Probe sent tool_execution_start then tool_execution_update with partialResult text `PASS chat.test.ts` and no end event; the published progress contained `PASS chat.test.ts` and `Running: bash: npm test` and no completion marker. In a real child session running bash `printf 'progress-marker-42\\n'; sleep 1`, a progress update containing that output was observed while the bash call was still tracked as running (before its tool_execution_end).",
+      "probeStatus": "passed"
+    },
+    {
+      "id": "AC3",
+      "probe": "Probe sent start then end for each row. bash npm test with result `3 passed` produced entries `Completed: bash: npm test`, `3 passed` and no `Running:`. read missing.ts with isError true and result `File not found` produced `Failed: read: missing.ts`, `File not found` and no `Running:`. A real child session reading a missing file produced `Failed: read: missing-abc.ts` with the reported error text and no running entry.",
+      "probeStatus": "passed"
+    },
+    {
+      "id": "AC4",
+      "probe": "Probe sent the message `Checking chat` (with a thinking block), read src/chat.ts start and end with `export const ready = true;`, then bash npm test start. The published update entries were exactly `Checking chat`, `Completed: read: src/chat.ts`, `export const ready = true;`, `Running: bash: npm test` in that order. The real child-session probe asserted the same marker order in the update captured at npm test start, using real read and bash tool execution.",
+      "probeStatus": "passed"
+    },
+    {
+      "id": "AC5",
+      "probe": "Probe sent start, partial `1 passed`, then end with full result `1 passed\\n2 passed`. The final progress entries were exactly `Completed: bash: npm test` and `1 passed\\n2 passed`, so the streamed partial was replaced and only one output entry was sent for the call.",
+      "probeStatus": "passed"
+    },
+    {
+      "id": "AC6",
+      "probe": "In the real child-session probe the child printed `progress-marker-42` via bash and its handoff summary differed. Progress updates contained `progress-marker-42`, while the parent model's second request context contained the handoff summary and neither `progress-marker-42` nor child text `Checking chat`. The repository test src/delegation/executeTask.unit.test.ts also checks the parent context excludes progress text; both passed.",
+      "probeStatus": "passed"
+    },
+    {
+      "id": "AC7",
+      "probe": "Probe sent an assistant message containing thinking `private-marker-17` plus public text and a bash call; every progress update was checked and none contained `private-marker-17`, while `Running: bash: npm test` was published. The real child-session probe also confirmed no private reasoning in the progress it received.",
+      "probeStatus": "passed"
+    }
+  ],
+  "findings": [],
+  "notes": [
+    "Ran the repository check `npm run check`: fmt, lint, typecheck and 353 tests passed. oxfmt reformatted the unrelated file docs/adr/README.md; its original content was restored from HEAD afterwards.",
+    "The removed delegation-test assertions about Pi collapsed/expanded rendering were confirmed absent; no other Pi UI checks were added in their place.",
+    "Temporary probe file src/delegation/verifier-probe.test.ts and its temp snapshot/tar files were removed. Working tree matches the pre-verification state apart from the candidate changes; spec documents, prototypes, workflow.json and B1 were not modified.",
+    ".pi/maestro.json was already modified before verification (verifier model/thinking) and was left untouched.",
+    "The real bash rows used literal `npm test` (which fails fast in the temp project) and `printf 'progress-marker-42\\n'; sleep 1` for streaming; the spec's partial-output row is command-agnostic and the mechanism was exercised end to end."
+  ]
+}
