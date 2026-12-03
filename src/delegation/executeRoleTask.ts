@@ -5,13 +5,9 @@
 
 import { readFile } from 'node:fs/promises';
 
-import type {
-  AgentSessionEvent,
-  AgentToolUpdateCallback,
-  ExtensionContext,
-} from '@earendil-works/pi-coding-agent';
+import type { AgentToolUpdateCallback, ExtensionContext } from '@earendil-works/pi-coding-agent';
 
-import { createAgentProgress } from '#src/delegation/createAgentProgress.ts';
+import { AgentProgressTracker } from '#src/delegation/AgentProgressTracker.ts';
 import { executeTask, type ExecuteTaskInput } from '#src/delegation/executeTask.ts';
 import { TaskExecutionError } from '#src/delegation/TaskExecutionError.ts';
 import { recordBuilderHandoffTool } from '#tools/child/record-builder-handoff.ts';
@@ -24,17 +20,6 @@ const HANDOFF_TOOL_BY_ROLE = {
   [WORKFLOW_ROLES.VERIFIER]: recordVerifierHandoffTool,
   [WORKFLOW_ROLES.SIMPLIFIER]: recordSimplifierHandoffTool,
 } as const;
-
-const readAssistantText = (event: AgentSessionEvent): string => {
-  if (event.type !== 'message_update' && event.type !== 'message_end') return '';
-
-  if (event.message.role !== 'assistant') return '';
-
-  return event.message.content
-    .filter((block) => block.type === 'text')
-    .map((block) => block.text)
-    .join('\n');
-};
 
 type ExecuteRoleTaskInput = Pick<
   ExecuteTaskInput,
@@ -57,7 +42,7 @@ export const executeRoleTask = async ({
 }: ExecuteRoleTaskInput): Promise<void> => {
   const roleGuidance = await readFile(new URL(`../../agents/${role}.md`, import.meta.url), 'utf8');
 
-  const agentProgress = createAgentProgress({ onUpdate });
+  const agentProgress = new AgentProgressTracker(onUpdate);
 
   try {
     agentProgress.startShow();
@@ -73,11 +58,7 @@ export const executeRoleTask = async ({
       signal,
       roleGuidance,
       additionalTools: [HANDOFF_TOOL_BY_ROLE[role]],
-      onEvent: (event) => {
-        const assistantText = readAssistantText(event);
-
-        if (assistantText) agentProgress.show(assistantText);
-      },
+      onEvent: agentProgress.onEvent,
     });
 
     // Publish before protocol validation so a missing handoff still exposes the transcript.

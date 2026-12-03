@@ -11,9 +11,7 @@ import {
   type AgentToolUpdateCallback,
   createAgentSessionServices,
   SessionManager,
-  ToolExecutionComponent,
 } from '@earendil-works/pi-coding-agent';
-import { ProcessTerminal, TuiMainScreen } from '@earendil-works/pi-tui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import maestroSessionState from '#maestro/session/MaestroSessionState.ts';
@@ -209,7 +207,7 @@ describe('execute task', () => {
     expect(prompt.mock.invocationCallOrder[0]).toBeLessThan(dispose.mock.invocationCallOrder[0]);
   });
 
-  it('GIVEN a native child with long progress WHEN the parent runs the builder THEN one native row expands the full text, the saved child retains it, and subsequent parent context contains only the handoff', async () => {
+  it('GIVEN a native child with long progress WHEN the parent runs the builder THEN progress and the saved child retain the activity but the parent receives only the handoff', async () => {
     maestroSessionState.activate();
     maestroSessionState.setActiveSpecId(SPEC_ID);
 
@@ -221,20 +219,6 @@ describe('execute task', () => {
       cwd: repository.path,
       extensions: [registerRunBuilderTool],
     });
-
-    const builderTool = session.extensionRunner.getAllRegisteredTools()[0].definition;
-    expect(builderTool.renderCall).toBeUndefined();
-    expect(builderTool.renderResult).toBeUndefined();
-
-    const row = new ToolExecutionComponent(
-      RUN_BUILDER_TOOL.NAME,
-      'parent-builder',
-      { specId: SPEC_ID },
-      {},
-      builderTool,
-      new TuiMainScreen(new ProcessTerminal()),
-      repository.path,
-    );
 
     const longText =
       'PROGRESS_ONLY_789\n' +
@@ -294,12 +278,12 @@ describe('execute task', () => {
           childRequests === 1
             ? [
                 { type: 'text', text },
-                { type: 'thinking', thinking: 'PRIVATE_REASONING_123' },
+                { type: 'thinking', thinking: 'private-marker-17' },
                 {
                   type: 'toolCall',
                   id: 'child-bash',
                   name: 'bash',
-                  arguments: { command: 'printf RAW_OUTPUT_456' },
+                  arguments: { command: "printf 'progress-marker-%s' 42" },
                 },
               ]
             : childRequests === 2
@@ -350,20 +334,10 @@ describe('execute task', () => {
       }),
     );
     const progress: string[] = [];
-    const collapsed: string[] = [];
-    const expanded: string[] = [];
     session.subscribe((event) => {
       if (event.type !== 'tool_execution_update' || event.toolCallId !== 'parent-builder') return;
       const text = event.partialResult.content[0].text;
       progress.push(text);
-      row.updateResult({ ...event.partialResult, isError: false }, true);
-
-      if (text.includes(longText)) {
-        collapsed.push(row.render(100).join('\n'));
-        row.setExpanded(true);
-        expanded.push(row.render(100).join('\n'));
-        row.setExpanded(false);
-      }
     });
     let parentRequests = 0;
     const parentContexts: string[] = [];
@@ -398,16 +372,12 @@ describe('execute task', () => {
     expect(parentRequests).toBe(2);
     expect(childRequests).toBe(3);
     expect(progress.some((text) => text.includes('Checking files.'))).toBe(true);
-    expect(
-      progress.some((text) => text.includes(longText) && !text.includes('Checking files.')),
-    ).toBe(true);
-    expect(JSON.stringify(progress)).not.toMatch(/PRIVATE_REASONING_123|RAW_OUTPUT_456/);
-    expect(collapsed.length).toBeGreaterThan(0);
-    expect(collapsed.every((text) => !text.includes('Line 30'))).toBe(true);
-    expect(expanded.every((text) => text.includes('Line 30'))).toBe(true);
+    expect(progress.at(-1)).toContain('progress-marker-42');
+    expect(progress.at(-1)).toContain(longText);
+    expect(JSON.stringify(progress)).not.toContain('private-marker-17');
     expect(parentContexts[1]).toContain(handoff.summary);
     expect(parentContexts[1]).not.toMatch(
-      /PROGRESS_ONLY_789|Line 30|PRIVATE_REASONING_123|RAW_OUTPUT_456/,
+      /PROGRESS_ONLY_789|Line 30|private-marker-17|progress-marker-42/,
     );
     const result = session.messages.find((message) => message.role === 'toolResult');
     expect(JSON.stringify(result)).toContain(handoff.summary);

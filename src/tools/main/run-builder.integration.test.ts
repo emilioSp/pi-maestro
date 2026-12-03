@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readBuilderHandoff } from '#artifacts/builder-handoff/readBuilderHandoff.ts';
 import { BUILDER_HANDOFF_STATUSES, PROBE_STATUSES } from '#artifacts/builder-handoff/schema.ts';
 import maestroSessionState from '#maestro/session/MaestroSessionState.ts';
+import { AgentProgressTracker } from '#src/delegation/AgentProgressTracker.ts';
 import { executeRoleTask } from '#src/delegation/executeRoleTask.ts';
 import { executeTask } from '#src/delegation/executeTask.ts';
 import { TaskExecutionError } from '#src/delegation/TaskExecutionError.ts';
@@ -59,25 +60,67 @@ const normalAssistantMessage: AssistantMessage = {
 };
 
 describe('native run activity', () => {
-  it.each(Object.values(WORKFLOW_ROLES))(
-    'GIVEN an executing %s WHEN text and bash arrive at 134 seconds THEN progress shows duration and recent text',
-    async (role) => {
+  it.each([
+    { partial: 'PASS chat.test.ts', full: 'PASS chat.test.ts\nFinished' },
+    { partial: '1 passed', full: '1 passed\n2 passed' },
+  ])(
+    'GIVEN npm test streams "$partial" WHEN the full result arrives THEN progress replaces the partial entry',
+    ({ partial, full }) => {
+      const onUpdate = vi.fn<AgentToolUpdateCallback>();
+      const { onEvent } = new AgentProgressTracker(onUpdate);
+      const call = { toolCallId: 'b', toolName: 'bash', args: { command: 'npm test' } };
+      onEvent({ type: 'tool_execution_start', ...call });
+      onEvent({
+        type: 'tool_execution_update',
+        ...call,
+        partialResult: { content: [{ type: 'text', text: partial }] },
+      });
+      expect(onUpdate.mock.lastCall?.[0].content).toEqual([
+        { type: 'text', text: expect.stringContaining(`Running: bash: npm test\n\n${partial}`) },
+      ]);
+      onEvent({
+        type: 'tool_execution_end',
+        ...call,
+        isError: false,
+        result: { content: [{ type: 'text', text: full }] },
+      });
+      const content = onUpdate.mock.lastCall![0].content[0];
+      expect(content.type === 'text' && content.text.split('\n\n').slice(1)).toEqual([
+        'Completed: bash: npm test',
+        full,
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      role: WORKFLOW_ROLES.BUILDER,
+      toolName: 'bash',
+      args: { command: 'npm test' },
+      label: 'bash: npm test',
+    },
+    {
+      role: WORKFLOW_ROLES.VERIFIER,
+      toolName: 'read',
+      args: { path: 'src/chat.ts' },
+      label: 'read: src/chat.ts',
+    },
+    {
+      role: WORKFLOW_ROLES.SIMPLIFIER,
+      toolName: 'edit',
+      args: { path: 'src/chat.ts' },
+      label: 'edit: src/chat.ts',
+    },
+  ])(
+    'GIVEN a silent $role WHEN $toolName starts THEN progress identifies the running call',
+    async ({ role, toolName, args, label }) => {
       const { session } = await piTestSessions.create({ extensions: [] });
-      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
       const onUpdate = vi.fn<AgentToolUpdateCallback>();
       vi.mocked(executeTask).mockImplementationOnce(async ({ onEvent }) => {
-        vi.advanceTimersByTime(134_000);
-        onEvent?.({ type: 'message_end', message: normalAssistantMessage });
-        onEvent?.({
-          type: 'tool_execution_start',
-          toolCallId: 'bash-1',
-          toolName: 'bash',
-          args: {},
-        });
-        expect(onUpdate).toHaveBeenLastCalledWith({
-          content: [{ type: 'text', text: 'Elapsed: 2m 14s\n\nRunning the tests.' }],
-          details: undefined,
-        });
+        onEvent?.({ type: 'tool_execution_start', toolCallId: '1', toolName, args });
+        expect(onUpdate.mock.lastCall?.[0].content).toEqual([
+          { type: 'text', text: expect.stringContaining('Running: ' + label) },
+        ]);
 
         return { text: 'Done' };
       });
@@ -152,11 +195,11 @@ describe('native run activity', () => {
       onEvent?.({ type: 'tool_execution_start', toolCallId: 'bash-1', toolName: 'bash', args: {} });
       vi.advanceTimersByTime(134_000);
       expect(onUpdate.mock.lastCall?.[0].content).toEqual([
-        { type: 'text', text: 'Elapsed: 2m 14s\n\nRunning the tests.' },
+        { type: 'text', text: 'Elapsed: 2m 14s\n\nRunning the tests.\n\nRunning: bash' },
       ]);
       vi.advanceTimersByTime(25_000);
       expect(onUpdate.mock.lastCall?.[0].content).toEqual([
-        { type: 'text', text: 'Elapsed: 2m 39s\n\nRunning the tests.' },
+        { type: 'text', text: 'Elapsed: 2m 39s\n\nRunning the tests.\n\nRunning: bash' },
       ]);
 
       return { text: 'Done' };
@@ -172,49 +215,56 @@ describe('native run activity', () => {
     });
   });
 
-  it('GIVEN bash starts and finishes without new assistant text WHEN no periodic refresh is due THEN neither tool event publishes progress', async () => {
-    const { session } = await piTestSessions.create({ extensions: [] });
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
-    const onUpdate = vi.fn<AgentToolUpdateCallback>();
-    vi.mocked(executeTask).mockImplementationOnce(async ({ onEvent }) => {
-      onEvent?.({ type: 'message_end', message: normalAssistantMessage });
-      vi.advanceTimersByTime(134_000);
-      expect(onUpdate).toHaveBeenLastCalledWith({
-        content: [{ type: 'text', text: 'Elapsed: 2m 14s\n\nRunning the tests.' }],
-        details: undefined,
-      });
-      const updatesBeforeTools = onUpdate.mock.calls.length;
-      onEvent?.({ type: 'tool_execution_start', toolCallId: 'bash-1', toolName: 'bash', args: {} });
-      onEvent?.({
-        type: 'tool_execution_end',
-        toolCallId: 'bash-1',
-        toolName: 'bash',
-        result: {},
-        isError: false,
-      });
-      expect(onUpdate).toHaveBeenCalledTimes(updatesBeforeTools);
-      expect(onUpdate).toHaveBeenLastCalledWith({
-        content: [{ type: 'text', text: 'Elapsed: 2m 14s\n\nRunning the tests.' }],
-        details: undefined,
-      });
-      vi.advanceTimersByTime(25_000);
-      expect(onUpdate).toHaveBeenLastCalledWith({
-        content: [{ type: 'text', text: 'Elapsed: 2m 39s\n\nRunning the tests.' }],
-        details: undefined,
-      });
+  it.each([
+    {
+      toolName: 'bash',
+      args: { command: 'npm test' },
+      label: 'bash: npm test',
+      isError: false,
+      output: '3 passed',
+      outcome: 'Completed',
+    },
+    {
+      toolName: 'read',
+      args: { path: 'missing.ts' },
+      label: 'read: missing.ts',
+      isError: true,
+      output: 'File not found',
+      outcome: 'Failed',
+    },
+  ])(
+    'GIVEN an active $toolName WHEN it ends THEN progress marks it $outcome with its output',
+    async ({ toolName, args, label, isError, output, outcome }) => {
+      const { session } = await piTestSessions.create({ extensions: [] });
+      const onUpdate = vi.fn<AgentToolUpdateCallback>();
+      vi.mocked(executeTask).mockImplementationOnce(async ({ onEvent }) => {
+        onEvent?.({ type: 'tool_execution_start', toolCallId: '1', toolName, args });
+        onEvent?.({
+          type: 'tool_execution_end',
+          toolCallId: '1',
+          toolName,
+          isError,
+          result: { content: [{ type: 'text', text: output }] },
+        });
+        const content = onUpdate.mock.lastCall![0].content[0];
+        expect(content.type === 'text' && content.text.split('\n\n').slice(1)).toEqual([
+          `${outcome}: ${label}`,
+          output,
+        ]);
 
-      return { text: 'Done' };
-    });
-    await executeRoleTask({
-      role: WORKFLOW_ROLES.BUILDER,
-      cwd: session.sessionManager.getCwd(),
-      model: 'unused/model',
-      thinkingLevel: 'off',
-      prompt: 'Implement the task.',
-      ui: session.extensionRunner.createContext().ui,
-      onUpdate,
-    });
-  });
+        return { text: 'Done' };
+      });
+      await executeRoleTask({
+        role: WORKFLOW_ROLES.BUILDER,
+        cwd: session.sessionManager.getCwd(),
+        model: 'unused/model',
+        thinkingLevel: 'off',
+        prompt: 'Implement the task.',
+        ui: session.extensionRunner.createContext().ui,
+        onUpdate,
+      });
+    },
+  );
 
   it('GIVEN a completed 180-second builder WHEN a verifier starts THEN its initial progress has zero elapsed time and no inherited text', async () => {
     const { session } = await piTestSessions.create({ extensions: [] });
@@ -259,7 +309,7 @@ describe('native run activity', () => {
     });
   });
 
-  it('GIVEN normal text, thinking, and tool output WHEN child events arrive THEN progress excludes private reasoning and raw results', async () => {
+  it('GIVEN a public message and a finished read WHEN bash starts THEN progress retains the activity in order without private reasoning', async () => {
     const { session } = await piTestSessions.create({ extensions: [] });
     const onUpdate = vi.fn<AgentToolUpdateCallback>();
     vi.mocked(executeTask).mockImplementationOnce(async ({ onEvent }) => {
@@ -268,41 +318,39 @@ describe('native run activity', () => {
         message: {
           ...normalAssistantMessage,
           content: [
-            { type: 'text', text: 'Running checks.' },
-            { type: 'thinking', thinking: 'PRIVATE_REASONING_123' },
+            { type: 'thinking', thinking: 'private-marker-17' },
+            { type: 'text', text: 'Checking chat' },
           ],
         },
       });
-      onEvent?.({ type: 'tool_execution_start', toolCallId: 'bash-1', toolName: 'bash', args: {} });
       onEvent?.({
-        type: 'tool_execution_update',
-        toolCallId: 'bash-1',
-        toolName: 'bash',
-        args: {},
-        partialResult: { content: [{ type: 'text', text: 'RAW_OUTPUT_456' }] },
-      });
-      onEvent?.({
-        type: 'message_end',
-        message: {
-          role: 'toolResult',
-          toolCallId: 'bash-1',
-          toolName: 'bash',
-          content: [{ type: 'text', text: 'RAW_OUTPUT_456' }],
-          isError: false,
-          timestamp: 0,
-        },
+        type: 'tool_execution_start',
+        toolCallId: 'r',
+        toolName: 'read',
+        args: { path: 'src/chat.ts' },
       });
       onEvent?.({
         type: 'tool_execution_end',
-        toolCallId: 'bash-1',
-        toolName: 'bash',
-        result: { content: [{ type: 'text', text: 'RAW_OUTPUT_456' }] },
+        toolCallId: 'r',
+        toolName: 'read',
         isError: false,
+        result: { content: [{ type: 'text', text: 'export const ready = true;' }] },
       });
-      expect(JSON.stringify(onUpdate.mock.calls)).toContain('Running checks.');
-      expect(JSON.stringify(onUpdate.mock.calls)).not.toMatch(
-        /PRIVATE_REASONING_123|RAW_OUTPUT_456/,
-      );
+      onEvent?.({
+        type: 'tool_execution_start',
+        toolCallId: 'b',
+        toolName: 'bash',
+        args: { command: 'npm test' },
+      });
+      expect(onUpdate.mock.lastCall?.[0].content).toEqual([
+        {
+          type: 'text',
+          text: expect.stringContaining(
+            'Checking chat\n\nCompleted: read: src/chat.ts\n\nexport const ready = true;\n\nRunning: bash: npm test',
+          ),
+        },
+      ]);
+      expect(JSON.stringify(onUpdate.mock.calls)).not.toContain('private-marker-17');
 
       return { text: 'Done' };
     });
