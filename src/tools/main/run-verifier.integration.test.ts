@@ -137,16 +137,16 @@ describe('run verifier tool', () => {
       return { text: 'Completed successfully', sessionFile };
     });
 
-    const onUpdate = vi.fn<AgentToolUpdateCallback>();
+    const piToolProgressCallback = vi.fn<AgentToolUpdateCallback>();
 
     const result = await tool.execute(
       'test-call',
       { specId: SPEC_ID },
       controller.signal,
-      onUpdate,
+      piToolProgressCallback,
     );
 
-    expect(onUpdate).toHaveBeenCalledWith({
+    expect(piToolProgressCallback).toHaveBeenCalledWith({
       content: [{ type: 'text', text: 'Elapsed: 0m 0s' }],
       details: undefined,
     });
@@ -225,7 +225,7 @@ describe('run verifier tool', () => {
       return { text: 'Completed successfully' };
     });
 
-    const result = await tool.execute('test-call', { specId: SPEC_ID });
+    const result = await tool.execute('test-call', { specId: SPEC_ID }, undefined, vi.fn());
 
     expect(result.details).toMatchObject({
       outcome: WORKFLOW_PHASES.FINDING_DECISIONS,
@@ -242,9 +242,9 @@ describe('run verifier tool', () => {
       extension: registerRunVerifierTool,
     });
 
-    await expect(tool.execute('test-call', { specId: SPEC_ID })).rejects.toThrow(
-      'Verifier run requires ready-for-verifier state, found "ready-for-builder".',
-    );
+    await expect(
+      tool.execute('test-call', { specId: SPEC_ID }, undefined, vi.fn()),
+    ).rejects.toThrow('Verifier run requires ready-for-verifier state, found "ready-for-builder".');
     expect(executeTask).not.toHaveBeenCalled();
   });
 
@@ -263,7 +263,9 @@ describe('run verifier tool', () => {
       return { text: 'Completed successfully' };
     });
 
-    await expect(tool.execute('test-call', { specId: SPEC_ID })).rejects.toThrow(
+    await expect(
+      tool.execute('test-call', { specId: SPEC_ID }, undefined, vi.fn()),
+    ).rejects.toThrow(
       'Verifier protocol error: The verifier returned without recording a valid terminal handoff.',
     );
 
@@ -309,7 +311,14 @@ it('GIVEN simplifier disabled WHEN verification completes without findings THEN 
 
     return { text: 'Completed successfully' };
   });
-  const result = await tool.execute('verifier-without-simplifier', { specId: SPEC_ID });
+
+  const result = await tool.execute(
+    'verifier-without-simplifier',
+    { specId: SPEC_ID },
+    undefined,
+    vi.fn(),
+  );
+
   expect(result.details).toMatchObject({ phase: WORKFLOW_PHASES.SCORER_RUNNING });
   await expect(readWorkflowState(workflow.paths.getWorkflowPath(SPEC_ID))).resolves.toMatchObject({
     phase: WORKFLOW_PHASES.SCORER_RUNNING,
@@ -346,7 +355,9 @@ it.each([
       if (failure === 'missing handoff') return { text: 'Completed successfully', sessionFile };
       throw new TaskExecutionError({ cause, sessionFile });
     });
-    await expect(tool.execute('failed-run', { specId: SPEC_ID })).rejects.toThrow(message);
+    await expect(
+      tool.execute('failed-run', { specId: SPEC_ID }, undefined, vi.fn()),
+    ).rejects.toThrow(message);
     expect(notify).toHaveBeenCalledExactlyOnceWith(`Saved child session: ${sessionFile}`, 'info');
     expect(executeTask).toHaveBeenCalledOnce();
     expect(await readWorkflowState(paths.getWorkflowPath(SPEC_ID))).toMatchObject({
@@ -372,7 +383,7 @@ it('GIVEN a verifier execution error without a saved session WHEN execution stop
   vi.mocked(executeTask).mockRejectedValueOnce(
     new TaskExecutionError({ cause: new Error('Failed before saving') }),
   );
-  await expect(tool.execute('failed-run', { specId: SPEC_ID })).rejects.toThrow(
+  await expect(tool.execute('failed-run', { specId: SPEC_ID }, undefined, vi.fn())).rejects.toThrow(
     'Failed before saving',
   );
   expect(notify).not.toHaveBeenCalled();
@@ -398,7 +409,7 @@ it('GIVEN disabled scorer and simplifier WHEN the verifier completes THEN candid
     return { text: 'Saved' };
   });
 
-  const result = await tool.execute('verify', { specId: SPEC_ID });
+  const result = await tool.execute('verify', { specId: SPEC_ID }, undefined, vi.fn());
 
   expect(result.details).toMatchObject({ phase: WORKFLOW_PHASES.CANDIDATE_READY });
   expect(await readWorkflowState(workflow.paths.getWorkflowPath(SPEC_ID))).toMatchObject({

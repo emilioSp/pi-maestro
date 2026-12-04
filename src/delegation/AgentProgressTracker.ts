@@ -17,85 +17,85 @@ const extractPublicText = (content: unknown): string =>
         .join('\n')
     : '';
 
+const preview = (text: string): string => {
+  const line = text.replace(/[\r\n]+/g, ' ').trim();
+
+  return line.length >= 150 ? `${line.substring(0, 147)}...` : line;
+};
+
+type ToolTarget = { toolName: string; target: unknown };
+
+const toolLabel = ({ toolName, target }: ToolTarget): string => {
+  if (!isString(target) || !target.trim()) return toolName;
+
+  return `${toolName}: ${target}`;
+};
+
+type Action = { id: string; label: string };
+
 export class AgentProgressTracker {
-  private readonly onUpdate: AgentToolUpdateCallback | undefined;
+  private readonly piToolProgressCallback: AgentToolUpdateCallback;
   private readonly startedAt = performance.now();
-  private readonly history = new Map<string, string>();
+  private actions: Action[] = [];
   private readonly toolLabels = new Map<string, string>();
   private assistantEntry = randomUUID();
   private timer: ReturnType<typeof setInterval> | undefined;
   private stopped = false;
 
-  constructor(onUpdate?: AgentToolUpdateCallback) {
-    this.onUpdate = onUpdate;
+  constructor(piToolProgressCallback: AgentToolUpdateCallback) {
+    this.piToolProgressCallback = piToolProgressCallback;
   }
 
   private readonly show = (): void => {
     const seconds = Math.floor((performance.now() - this.startedAt) / 1000);
     const elapsed = `Elapsed: ${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-    this.onUpdate?.({
-      content: [{ type: 'text', text: [elapsed, ...this.history.values()].join('\n\n') }],
+    const lines = [...this.actions.map((action) => action.label), elapsed];
+
+    this.piToolProgressCallback({
+      content: [{ type: 'text', text: lines.join('\n') }],
       details: undefined,
     });
   };
 
+  private readonly report = ({ id, label }: Action): void => {
+    const recent = this.actions.filter((action) => action.id !== id).slice(-5);
+    this.actions = [...recent, { id, label: preview(label) }];
+    this.show();
+  };
+
   readonly onEvent = (event: AgentSessionEvent): void => {
-    if (this.stopped || !this.onUpdate) return;
+    if (this.stopped) return;
 
     switch (event.type) {
-      case 'message_update': {
-        if (event.message.role !== 'assistant') return;
-        const text = extractPublicText(event.message.content);
-
-        if (!text) return;
-        this.history.set(this.assistantEntry, text);
-        break;
-      }
-
+      case 'message_update':
       case 'message_end': {
         if (event.message.role !== 'assistant') return;
-        const text = extractPublicText(event.message.content);
+        const text = extractPublicText(event.message.content).trim();
 
-        if (text) this.history.set(this.assistantEntry, text);
-        this.assistantEntry = randomUUID();
+        if (text) this.report({ id: this.assistantEntry, label: text });
 
-        if (!text) return;
+        if (event.type === 'message_end') this.assistantEntry = randomUUID();
         break;
       }
 
       case 'tool_execution_start': {
         const target = event.args?.command ?? event.args?.path;
-        const label = isString(target) ? `${event.toolName}: ${target}` : event.toolName;
-        this.toolLabels.set(event.toolCallId, label);
-        this.history.set(`call:${event.toolCallId}`, `Running: ${label}`);
-        break;
-      }
-
-      case 'tool_execution_update': {
-        const text = extractPublicText(event.partialResult?.content);
-
-        if (!text) return;
-        this.history.set(`output:${event.toolCallId}`, text);
+        const action = toolLabel({ toolName: event.toolName, target });
+        this.toolLabels.set(event.toolCallId, action);
+        this.report({ id: event.toolCallId, label: `[Running] ${action}` });
         break;
       }
 
       case 'tool_execution_end': {
         const label = this.toolLabels.get(event.toolCallId) ?? event.toolName;
-        this.history.set(
-          `call:${event.toolCallId}`,
-          `${event.isError ? 'Failed' : 'Completed'}: ${label}`,
-        );
-        const text = extractPublicText(event.result?.content);
-
-        if (text) this.history.set(`output:${event.toolCallId}`, text);
+        this.toolLabels.delete(event.toolCallId);
+        this.report({
+          id: event.toolCallId,
+          label: `[${event.isError ? 'Failed' : 'Completed'}] ${label}`,
+        });
         break;
       }
-
-      default:
-        return;
     }
-
-    this.show();
   };
 
   readonly startShow = (): void => {

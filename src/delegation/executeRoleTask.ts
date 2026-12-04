@@ -27,13 +27,13 @@ type ExecuteRoleTaskInput = Pick<
 > & {
   role: WorkflowRole;
   ui: ExtensionContext['ui'];
-  onUpdate?: AgentToolUpdateCallback;
+  piToolProgressCallback: AgentToolUpdateCallback;
 };
 
 export const executeRoleTask = async ({
   role,
   ui,
-  onUpdate,
+  piToolProgressCallback,
   prompt,
   cwd,
   model,
@@ -42,7 +42,7 @@ export const executeRoleTask = async ({
 }: ExecuteRoleTaskInput): Promise<void> => {
   const roleGuidance = await readFile(new URL(`../../agents/${role}.md`, import.meta.url), 'utf8');
 
-  const agentProgress = new AgentProgressTracker(onUpdate);
+  const agentProgress = new AgentProgressTracker(piToolProgressCallback);
 
   try {
     agentProgress.startShow();

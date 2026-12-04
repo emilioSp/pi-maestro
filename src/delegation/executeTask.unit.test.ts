@@ -207,7 +207,7 @@ describe('execute task', () => {
     expect(prompt.mock.invocationCallOrder[0]).toBeLessThan(dispose.mock.invocationCallOrder[0]);
   });
 
-  it('GIVEN a native child with long progress WHEN the parent runs the builder THEN progress and the saved child retain the activity but the parent receives only the handoff', async () => {
+  it('GIVEN a native child with long progress WHEN the parent runs the builder THEN progress previews the activity, the saved child retains it, and the parent receives only the handoff', async () => {
     maestroSessionState.activate();
     maestroSessionState.setActiveSpecId(SPEC_ID);
 
@@ -372,8 +372,10 @@ describe('execute task', () => {
     expect(parentRequests).toBe(2);
     expect(childRequests).toBe(3);
     expect(progress.some((text) => text.includes('Checking files.'))).toBe(true);
-    expect(progress.at(-1)).toContain('progress-marker-42');
-    expect(progress.at(-1)).toContain(longText);
+    expect(progress.at(-1)).toContain("[Completed] bash: printf 'progress-marker-%s' 42");
+    expect(progress.at(-1)).not.toContain('progress-marker-42');
+    expect(progress.at(-1)).toContain('PROGRESS_ONLY_789 Line 1');
+    expect(progress.join('\n')).not.toContain('Line 30');
     expect(JSON.stringify(progress)).not.toContain('private-marker-17');
     expect(parentContexts[1]).toContain(handoff.summary);
     expect(parentContexts[1]).not.toMatch(
@@ -438,7 +440,7 @@ describe('execute task', () => {
         thinkingLevel: 'off',
         prompt: 'Run the offline task.',
         ui: session.extensionRunner.createContext().ui,
-        onUpdate: updates,
+        piToolProgressCallback: updates,
       }),
     ).resolves.toBeUndefined();
 
@@ -476,7 +478,7 @@ describe('execute task', () => {
       thinkingLevel: 'off',
       prompt: 'Run the offline task.',
       ui: session.extensionRunner.createContext().ui,
-      onUpdate: updates,
+      piToolProgressCallback: updates,
     });
 
     await expect(execution).rejects.toBeInstanceOf(TaskExecutionError);
@@ -529,7 +531,7 @@ describe('execute task', () => {
       thinkingLevel: 'off',
       prompt: 'Run the offline task.',
       ui: session.extensionRunner.createContext().ui,
-      onUpdate: updates,
+      piToolProgressCallback: updates,
     });
 
     await expect(execution).rejects.toBeInstanceOf(TaskExecutionError);
@@ -595,7 +597,7 @@ describe('execute task', () => {
       prompt: 'Run the offline task.',
       signal: controller.signal,
       ui: session.extensionRunner.createContext().ui,
-      onUpdate: (result) => {
+      piToolProgressCallback: (result) => {
         updates(result);
 
         if (

@@ -60,37 +60,52 @@ const normalAssistantMessage: AssistantMessage = {
 };
 
 describe('native run activity', () => {
-  it.each([
-    { partial: 'PASS chat.test.ts', full: 'PASS chat.test.ts\nFinished' },
-    { partial: '1 passed', full: '1 passed\n2 passed' },
-  ])(
-    'GIVEN npm test streams "$partial" WHEN the full result arrives THEN progress replaces the partial entry',
-    ({ partial, full }) => {
-      const onUpdate = vi.fn<AgentToolUpdateCallback>();
-      const { onEvent } = new AgentProgressTracker(onUpdate);
-      const call = { toolCallId: 'b', toolName: 'bash', args: { command: 'npm test' } };
-      onEvent({ type: 'tool_execution_start', ...call });
-      onEvent({
-        type: 'tool_execution_update',
-        ...call,
-        partialResult: { content: [{ type: 'text', text: partial }] },
-      });
-      expect(onUpdate.mock.lastCall?.[0].content).toEqual([
-        { type: 'text', text: expect.stringContaining(`Running: bash: npm test\n\n${partial}`) },
-      ]);
-      onEvent({
-        type: 'tool_execution_end',
-        ...call,
-        isError: false,
-        result: { content: [{ type: 'text', text: full }] },
-      });
-      const content = onUpdate.mock.lastCall![0].content[0];
-      expect(content.type === 'text' && content.text.split('\n\n').slice(1)).toEqual([
-        'Completed: bash: npm test',
-        full,
-      ]);
-    },
-  );
+  it('GIVEN six completed reads WHEN npm test starts THEN reads two through six precede the command immediately above elapsed time', () => {
+    const piToolProgressCallback = vi.fn<AgentToolUpdateCallback>();
+    const { onEvent } = new AgentProgressTracker(piToolProgressCallback);
+
+    for (const path of ['1.ts', '2.ts', '3.ts', '4.ts', '5.ts', '6.ts']) {
+      const call = { toolCallId: path, toolName: 'read' };
+      onEvent({ type: 'tool_execution_start', ...call, args: { path } });
+      onEvent({ type: 'tool_execution_end', ...call, isError: false, result: { content: [] } });
+    }
+
+    onEvent({
+      type: 'tool_execution_start',
+      toolCallId: 'bash',
+      toolName: 'bash',
+      args: { command: 'npm test' },
+    });
+    expect(piToolProgressCallback.mock.lastCall?.[0].content).toEqual([
+      {
+        type: 'text',
+        text: [
+          '[Completed] read: 2.ts',
+          '[Completed] read: 3.ts',
+          '[Completed] read: 4.ts',
+          '[Completed] read: 5.ts',
+          '[Completed] read: 6.ts',
+          '[Running] bash: npm test',
+          'Elapsed: 0m 0s',
+        ].join('\n'),
+      },
+    ]);
+  });
+
+  it('GIVEN npm test streams multiple lines WHEN progress updates THEN the running label remains without an output row', () => {
+    const piToolProgressCallback = vi.fn<AgentToolUpdateCallback>();
+    const { onEvent } = new AgentProgressTracker(piToolProgressCallback);
+    const call = { toolCallId: 'b', toolName: 'bash', args: { command: 'npm test' } };
+    onEvent({ type: 'tool_execution_start', ...call });
+    onEvent({
+      type: 'tool_execution_update',
+      ...call,
+      partialResult: { content: [{ type: 'text', text: 'Starting tests\nPASS chat.test.ts\n\n' }] },
+    });
+    expect(piToolProgressCallback.mock.lastCall?.[0].content).toEqual([
+      { type: 'text', text: '[Running] bash: npm test\nElapsed: 0m 0s' },
+    ]);
+  });
 
   it.each([
     {
@@ -115,11 +130,11 @@ describe('native run activity', () => {
     'GIVEN a silent $role WHEN $toolName starts THEN progress identifies the running call',
     async ({ role, toolName, args, label }) => {
       const { session } = await piTestSessions.create({ extensions: [] });
-      const onUpdate = vi.fn<AgentToolUpdateCallback>();
+      const piToolProgressCallback = vi.fn<AgentToolUpdateCallback>();
       vi.mocked(executeTask).mockImplementationOnce(async ({ onEvent }) => {
         onEvent?.({ type: 'tool_execution_start', toolCallId: '1', toolName, args });
-        expect(onUpdate.mock.lastCall?.[0].content).toEqual([
-          { type: 'text', text: expect.stringContaining('Running: ' + label) },
+        expect(piToolProgressCallback.mock.lastCall?.[0].content).toEqual([
+          { type: 'text', text: expect.stringContaining('[Running] ' + label) },
         ]);
 
         return { text: 'Done' };
@@ -131,14 +146,14 @@ describe('native run activity', () => {
         thinkingLevel: 'off',
         prompt: 'Implement the approved task.',
         ui: session.extensionRunner.createContext().ui,
-        onUpdate,
+        piToolProgressCallback,
       });
     },
   );
 
   it('GIVEN an open assistant message WHEN another fragment arrives THEN accumulated text replaces the previous progress before completion', async () => {
     const { session } = await piTestSessions.create({ extensions: [] });
-    const onUpdate = vi.fn<AgentToolUpdateCallback>();
+    const piToolProgressCallback = vi.fn<AgentToolUpdateCallback>();
     vi.mocked(executeTask).mockImplementationOnce(async ({ onEvent }) => {
       const partial = {
         ...normalAssistantMessage,
@@ -150,8 +165,8 @@ describe('native run activity', () => {
         message: partial,
         assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'Checking ', partial },
       });
-      expect(onUpdate.mock.lastCall?.[0].content).toEqual([
-        { type: 'text', text: expect.stringContaining('Checking ') },
+      expect(piToolProgressCallback.mock.lastCall?.[0].content).toEqual([
+        { type: 'text', text: expect.stringContaining('Checking\n') },
       ]);
 
       const accumulated = {
@@ -169,7 +184,7 @@ describe('native run activity', () => {
           partial: accumulated,
         },
       });
-      expect(onUpdate.mock.lastCall?.[0].content).toEqual([
+      expect(piToolProgressCallback.mock.lastCall?.[0].content).toEqual([
         { type: 'text', text: expect.stringContaining('Checking validation.') },
       ]);
 
@@ -182,24 +197,24 @@ describe('native run activity', () => {
       thinkingLevel: 'off',
       prompt: 'Implement the task.',
       ui: session.extensionRunner.createContext().ui,
-      onUpdate,
+      piToolProgressCallback,
     });
   });
 
   it('GIVEN silent bash at 134 seconds WHEN 25 seconds pass without child events THEN elapsed advances to 159 seconds and recent text stays visible', async () => {
     const { session } = await piTestSessions.create({ extensions: [] });
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
-    const onUpdate = vi.fn<AgentToolUpdateCallback>();
+    const piToolProgressCallback = vi.fn<AgentToolUpdateCallback>();
     vi.mocked(executeTask).mockImplementationOnce(async ({ onEvent }) => {
       onEvent?.({ type: 'message_end', message: normalAssistantMessage });
       onEvent?.({ type: 'tool_execution_start', toolCallId: 'bash-1', toolName: 'bash', args: {} });
       vi.advanceTimersByTime(134_000);
-      expect(onUpdate.mock.lastCall?.[0].content).toEqual([
-        { type: 'text', text: 'Elapsed: 2m 14s\n\nRunning the tests.\n\nRunning: bash' },
+      expect(piToolProgressCallback.mock.lastCall?.[0].content).toEqual([
+        { type: 'text', text: 'Running the tests.\n[Running] bash\nElapsed: 2m 14s' },
       ]);
       vi.advanceTimersByTime(25_000);
-      expect(onUpdate.mock.lastCall?.[0].content).toEqual([
-        { type: 'text', text: 'Elapsed: 2m 39s\n\nRunning the tests.\n\nRunning: bash' },
+      expect(piToolProgressCallback.mock.lastCall?.[0].content).toEqual([
+        { type: 'text', text: 'Running the tests.\n[Running] bash\nElapsed: 2m 39s' },
       ]);
 
       return { text: 'Done' };
@@ -211,7 +226,7 @@ describe('native run activity', () => {
       thinkingLevel: 'off',
       prompt: 'Implement the task.',
       ui: session.extensionRunner.createContext().ui,
-      onUpdate,
+      piToolProgressCallback,
     });
   });
 
@@ -219,24 +234,36 @@ describe('native run activity', () => {
     {
       toolName: 'bash',
       args: { command: 'npm test' },
-      label: 'bash: npm test',
       isError: false,
       output: '3 passed',
-      outcome: 'Completed',
+      expected: '[Completed] bash: npm test',
+    },
+    {
+      toolName: 'bash',
+      args: { command: 'npm test' },
+      isError: true,
+      output: 'Expected 200, received 500',
+      expected: '[Failed] bash: npm test',
     },
     {
       toolName: 'read',
-      args: { path: 'missing.ts' },
-      label: 'read: missing.ts',
-      isError: true,
-      output: 'File not found',
-      outcome: 'Failed',
+      args: { path: 'src/chat.ts' },
+      isError: false,
+      output: 'export const ready = true;',
+      expected: '[Completed] read: src/chat.ts',
+    },
+    {
+      toolName: 'edit',
+      args: { path: 'src/chat.ts' },
+      isError: false,
+      output: '-ready = true\n+ready = false',
+      expected: '[Completed] edit: src/chat.ts',
     },
   ])(
-    'GIVEN an active $toolName WHEN it ends THEN progress marks it $outcome with its output',
-    async ({ toolName, args, label, isError, output, outcome }) => {
+    'GIVEN an active $toolName WHEN it ends THEN progress reports "$expected"',
+    async ({ toolName, args, isError, output, expected }) => {
       const { session } = await piTestSessions.create({ extensions: [] });
-      const onUpdate = vi.fn<AgentToolUpdateCallback>();
+      const piToolProgressCallback = vi.fn<AgentToolUpdateCallback>();
       vi.mocked(executeTask).mockImplementationOnce(async ({ onEvent }) => {
         onEvent?.({ type: 'tool_execution_start', toolCallId: '1', toolName, args });
         onEvent?.({
@@ -246,11 +273,8 @@ describe('native run activity', () => {
           isError,
           result: { content: [{ type: 'text', text: output }] },
         });
-        const content = onUpdate.mock.lastCall![0].content[0];
-        expect(content.type === 'text' && content.text.split('\n\n').slice(1)).toEqual([
-          `${outcome}: ${label}`,
-          output,
-        ]);
+        const content = piToolProgressCallback.mock.lastCall![0].content[0];
+        expect(content.type === 'text' && content.text).toBe(`${expected}\nElapsed: 0m 0s`);
 
         return { text: 'Done' };
       });
@@ -261,7 +285,7 @@ describe('native run activity', () => {
         thinkingLevel: 'off',
         prompt: 'Implement the task.',
         ui: session.extensionRunner.createContext().ui,
-        onUpdate,
+        piToolProgressCallback,
       });
     },
   );
@@ -269,7 +293,7 @@ describe('native run activity', () => {
   it('GIVEN a completed 180-second builder WHEN a verifier starts THEN its initial progress has zero elapsed time and no inherited text', async () => {
     const { session } = await piTestSessions.create({ extensions: [] });
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
-    const onUpdate = vi.fn<AgentToolUpdateCallback>();
+    const piToolProgressCallback = vi.fn<AgentToolUpdateCallback>();
     vi.mocked(executeTask).mockImplementationOnce(async ({ onEvent }) => {
       vi.advanceTimersByTime(180_000);
       onEvent?.({
@@ -290,9 +314,9 @@ describe('native run activity', () => {
       thinkingLevel: 'off',
       prompt: 'Implement the task.',
       ui: session.extensionRunner.createContext().ui,
-      onUpdate,
+      piToolProgressCallback,
     });
-    onUpdate.mockClear();
+    piToolProgressCallback.mockClear();
     vi.mocked(executeTask).mockResolvedValueOnce({ text: 'Done' });
     await executeRoleTask({
       role: WORKFLOW_ROLES.VERIFIER,
@@ -301,17 +325,17 @@ describe('native run activity', () => {
       thinkingLevel: 'off',
       prompt: 'Verify the task.',
       ui: session.extensionRunner.createContext().ui,
-      onUpdate,
+      piToolProgressCallback,
     });
-    expect(onUpdate).toHaveBeenCalledExactlyOnceWith({
+    expect(piToolProgressCallback).toHaveBeenCalledExactlyOnceWith({
       content: [{ type: 'text', text: 'Elapsed: 0m 0s' }],
       details: undefined,
     });
   });
 
-  it('GIVEN a public message and a finished read WHEN bash starts THEN progress retains the activity in order without private reasoning', async () => {
+  it('GIVEN a public message and a finished read WHEN bash starts THEN progress lists the newest activity last without private reasoning', async () => {
     const { session } = await piTestSessions.create({ extensions: [] });
-    const onUpdate = vi.fn<AgentToolUpdateCallback>();
+    const piToolProgressCallback = vi.fn<AgentToolUpdateCallback>();
     vi.mocked(executeTask).mockImplementationOnce(async ({ onEvent }) => {
       onEvent?.({
         type: 'message_end',
@@ -342,15 +366,15 @@ describe('native run activity', () => {
         toolName: 'bash',
         args: { command: 'npm test' },
       });
-      expect(onUpdate.mock.lastCall?.[0].content).toEqual([
+      expect(piToolProgressCallback.mock.lastCall?.[0].content).toEqual([
         {
           type: 'text',
           text: expect.stringContaining(
-            'Checking chat\n\nCompleted: read: src/chat.ts\n\nexport const ready = true;\n\nRunning: bash: npm test',
+            'Checking chat\n[Completed] read: src/chat.ts\n[Running] bash: npm test',
           ),
         },
       ]);
-      expect(JSON.stringify(onUpdate.mock.calls)).not.toContain('private-marker-17');
+      expect(JSON.stringify(piToolProgressCallback.mock.calls)).not.toContain('private-marker-17');
 
       return { text: 'Done' };
     });
@@ -361,12 +385,30 @@ describe('native run activity', () => {
       thinkingLevel: 'off',
       prompt: 'Implement the task.',
       ui: session.extensionRunner.createContext().ui,
-      onUpdate,
+      piToolProgressCallback,
     });
   });
 });
 
 describe('run builder tool', () => {
+  it('GIVEN an approved workflow WHEN the builder is called without a progress callback THEN it rejects the call and stays ready for builder', async () => {
+    maestroSessionState.activate();
+    maestroSessionState.setActiveSpecId(SPEC_ID);
+    const { paths, repository } = await createApprovedWorkflow();
+
+    const { tool } = await piTestSessions.createRegisteredTool({
+      cwd: repository.path,
+      extension: registerRunBuilderTool,
+    });
+
+    await expect(tool.execute('test-call', { specId: SPEC_ID })).rejects.toThrow(
+      'Maestro requires a Pi tool progress callback.',
+    );
+    expect((await readWorkflowState(paths.getWorkflowPath(SPEC_ID))).phase).toBe(
+      WORKFLOW_PHASES.READY_FOR_BUILDER,
+    );
+  });
+
   it('GIVEN a ready-for-verifier workflow whose builder report still contains escalations WHEN the builder reports completion THEN the run fails because the report status and phase disagree', async () => {
     maestroSessionState.activate();
     maestroSessionState.setActiveSpecId(SPEC_ID);
@@ -393,7 +435,9 @@ describe('run builder tool', () => {
 
       return { text: 'Completed successfully' };
     });
-    await expect(tool.execute('test-call', { specId: SPEC_ID })).rejects.toThrow(
+    await expect(
+      tool.execute('test-call', { specId: SPEC_ID }, undefined, vi.fn()),
+    ).rejects.toThrow(
       'Builder protocol error: Builder handoff status does not match workflow phase "ready-for-verifier".',
     );
   });
@@ -421,9 +465,9 @@ describe('run builder tool', () => {
 
       return { text: 'Completed successfully' };
     });
-    await expect(tool.execute('test-call', { specId: SPEC_ID })).rejects.toThrow(
-      'Builder protocol error:',
-    );
+    await expect(
+      tool.execute('test-call', { specId: SPEC_ID }, undefined, vi.fn()),
+    ).rejects.toThrow('Builder protocol error:');
   });
 
   it('GIVEN a done report in escalation-decisions WHEN the builder reports completion THEN the run fails with a protocol error', async () => {
@@ -453,9 +497,9 @@ describe('run builder tool', () => {
 
       return { text: 'Completed successfully' };
     });
-    await expect(tool.execute('test-call', { specId: SPEC_ID })).rejects.toThrow(
-      'Builder protocol error:',
-    );
+    await expect(
+      tool.execute('test-call', { specId: SPEC_ID }, undefined, vi.fn()),
+    ).rejects.toThrow('Builder protocol error:');
   });
 
   it('GIVEN an answered escalation question WHEN the builder reports completion THEN the run fails with a protocol error', async () => {
@@ -487,9 +531,9 @@ describe('run builder tool', () => {
 
       return { text: 'Completed successfully' };
     });
-    await expect(tool.execute('test-call', { specId: SPEC_ID })).rejects.toThrow(
-      'Builder protocol error:',
-    );
+    await expect(
+      tool.execute('test-call', { specId: SPEC_ID }, undefined, vi.fn()),
+    ).rejects.toThrow('Builder protocol error:');
   });
 
   it('GIVEN builder run inputs WHEN the tool schema is checked THEN a spec ID is required and extra fields are rejected', async () => {
@@ -546,16 +590,16 @@ describe('run builder tool', () => {
       return { text: 'Completed successfully', sessionFile };
     });
 
-    const onUpdate = vi.fn<AgentToolUpdateCallback>();
+    const piToolProgressCallback = vi.fn<AgentToolUpdateCallback>();
 
     const result = await tool.execute(
       'test-call',
       { specId: SPEC_ID },
       controller.signal,
-      onUpdate,
+      piToolProgressCallback,
     );
 
-    expect(onUpdate).toHaveBeenCalledWith({
+    expect(piToolProgressCallback).toHaveBeenCalledWith({
       content: [{ type: 'text', text: 'Elapsed: 0m 0s' }],
       details: undefined,
     });
@@ -622,7 +666,7 @@ describe('run builder tool', () => {
       return { text: 'Completed successfully' };
     });
 
-    const result = await tool.execute('test-call', { specId: SPEC_ID });
+    const result = await tool.execute('test-call', { specId: SPEC_ID }, undefined, vi.fn());
 
     const saved = await readBuilderHandoff({
       path: await paths.getActiveBuilderHandoffPath(SPEC_ID),
@@ -658,7 +702,9 @@ describe('run builder tool', () => {
       return { text: 'Completed successfully' };
     });
 
-    await expect(tool.execute('test-call', { specId: SPEC_ID })).rejects.toThrow(
+    await expect(
+      tool.execute('test-call', { specId: SPEC_ID }, undefined, vi.fn()),
+    ).rejects.toThrow(
       new Error(
         `Builder protocol error: Builder returned with unexpected workflow phase "${WORKFLOW_PHASES.BUILDER_RUNNING}"..`,
       ),
@@ -692,7 +738,9 @@ it.each([
     await writeFile(sessionFile, '{}\n');
 
     vi.mocked(executeTask).mockRejectedValueOnce(new TaskExecutionError({ cause, sessionFile }));
-    await expect(tool.execute('failed-run', { specId: SPEC_ID })).rejects.toThrow(cause.message);
+    await expect(
+      tool.execute('failed-run', { specId: SPEC_ID }, undefined, vi.fn()),
+    ).rejects.toThrow(cause.message);
     expect(notify).toHaveBeenCalledExactlyOnceWith(`Saved child session: ${sessionFile}`, 'info');
     expect(executeTask).toHaveBeenCalledOnce();
     expect(await readWorkflowState(paths.getWorkflowPath(SPEC_ID))).toMatchObject({
@@ -719,7 +767,7 @@ it('GIVEN a builder that saved a session but no handoff WHEN execution finishes 
   await writeFile(sessionFile, '{}\n');
 
   vi.mocked(executeTask).mockResolvedValueOnce({ text: 'Completed successfully', sessionFile });
-  await expect(tool.execute('failed-run', { specId: SPEC_ID })).rejects.toThrow(
+  await expect(tool.execute('failed-run', { specId: SPEC_ID }, undefined, vi.fn())).rejects.toThrow(
     'Builder protocol error',
   );
   expect(notify).toHaveBeenCalledExactlyOnceWith(`Saved child session: ${sessionFile}`, 'info');
@@ -746,7 +794,7 @@ it('GIVEN a builder execution error without a saved session WHEN execution stops
   vi.mocked(executeTask).mockRejectedValueOnce(
     new TaskExecutionError({ cause: new Error('Failed before saving') }),
   );
-  await expect(tool.execute('failed-run', { specId: SPEC_ID })).rejects.toThrow(
+  await expect(tool.execute('failed-run', { specId: SPEC_ID }, undefined, vi.fn())).rejects.toThrow(
     'Failed before saving',
   );
   expect(notify).not.toHaveBeenCalled();
@@ -782,7 +830,7 @@ it.each([
 
       return { text: 'Saved' };
     });
-    const result = await tool.execute('builder-only', { specId: SPEC_ID });
+    const result = await tool.execute('builder-only', { specId: SPEC_ID }, undefined, vi.fn());
     expect(result.details).toMatchObject({ phase, outcome: BUILDER_HANDOFF_STATUSES.DONE });
     expect(await readWorkflowState(paths.getWorkflowPath(SPEC_ID))).toMatchObject({ phase });
     expect(executeTask).toHaveBeenCalledOnce();
@@ -830,7 +878,7 @@ it('GIVEN configuration without a scorer field and with verifier and simplifier 
     return { text: 'Saved' };
   });
 
-  const result = await tool.execute('builder-only', { specId: SPEC_ID });
+  const result = await tool.execute('builder-only', { specId: SPEC_ID }, undefined, vi.fn());
 
   expect(result.details).toMatchObject({ phase: WORKFLOW_PHASES.CANDIDATE_READY });
   expect(await readWorkflowState(paths.getWorkflowPath(SPEC_ID))).toMatchObject({

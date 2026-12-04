@@ -87,7 +87,7 @@ describe('run simplifier', () => {
 
     expect(Value.Check(tool.parameters, { specId: SPEC_ID })).toBe(true);
     expect(Value.Check(tool.parameters, { specId: SPEC_ID, files: [] })).toBe(false);
-    const result = await tool.execute('skip', { specId: SPEC_ID });
+    const result = await tool.execute('skip', { specId: SPEC_ID }, undefined, vi.fn());
     expect(result.content).toEqual([
       {
         type: 'text',
@@ -153,9 +153,16 @@ describe('run simplifier', () => {
 
       return { text: 'Completed successfully', sessionFile };
     });
-    const onUpdate = vi.fn<AgentToolUpdateCallback>();
-    const result = await tool.execute('simplify', { specId: SPEC_ID }, controller.signal, onUpdate);
-    expect(onUpdate).toHaveBeenCalledWith({
+    const piToolProgressCallback = vi.fn<AgentToolUpdateCallback>();
+
+    const result = await tool.execute(
+      'simplify',
+      { specId: SPEC_ID },
+      controller.signal,
+      piToolProgressCallback,
+    );
+
+    expect(piToolProgressCallback).toHaveBeenCalledWith({
       content: [{ type: 'text', text: 'Elapsed: 0m 0s' }],
       details: undefined,
     });
@@ -200,9 +207,9 @@ describe('run simplifier', () => {
       extension,
     });
 
-    await expect(tool.execute('wrong-phase', { specId: SPEC_ID })).rejects.toThrow(
-      'Simplifier run requires simplifier-running',
-    );
+    await expect(
+      tool.execute('wrong-phase', { specId: SPEC_ID }, undefined, vi.fn()),
+    ).rejects.toThrow('Simplifier run requires simplifier-running');
     expect(executeTask).not.toHaveBeenCalled();
   });
 });
@@ -234,7 +241,9 @@ it.each([
       if (failure === 'missing handoff') return { text: 'Completed successfully', sessionFile };
       throw new TaskExecutionError({ cause, sessionFile });
     });
-    await expect(tool.execute('failed-run', { specId: SPEC_ID })).rejects.toThrow(message);
+    await expect(
+      tool.execute('failed-run', { specId: SPEC_ID }, undefined, vi.fn()),
+    ).rejects.toThrow(message);
     expect(notify).toHaveBeenCalledExactlyOnceWith(`Saved child session: ${sessionFile}`, 'info');
     expect(executeTask).toHaveBeenCalledOnce();
     expect(await readWorkflowState(paths.getWorkflowPath(SPEC_ID))).toMatchObject({
@@ -261,7 +270,7 @@ it('GIVEN a simplifier execution error without a saved session WHEN execution st
   vi.mocked(executeTask).mockRejectedValueOnce(
     new TaskExecutionError({ cause: new Error('Failed before saving') }),
   );
-  await expect(tool.execute('failed-run', { specId: SPEC_ID })).rejects.toThrow(
+  await expect(tool.execute('failed-run', { specId: SPEC_ID }, undefined, vi.fn())).rejects.toThrow(
     'Failed before saving',
   );
   expect(notify).not.toHaveBeenCalled();
@@ -291,7 +300,7 @@ it('GIVEN disabled scoring and completed verification WHEN Git is unavailable fo
 
   const classify = vi.spyOn(session.modelRuntime, 'classify');
 
-  const result = await tool.execute('skip', { specId: SPEC_ID });
+  const result = await tool.execute('skip', { specId: SPEC_ID }, undefined, vi.fn());
 
   expect(result.details).toMatchObject({ phase: WORKFLOW_PHASES.CANDIDATE_READY, skipped: true });
   expect(await readWorkflowState(paths.getWorkflowPath(SPEC_ID))).toMatchObject({
@@ -348,7 +357,7 @@ it('GIVEN disabled scoring WHEN the simplifier completes in Git THEN candidate-r
     return { text: 'Saved' };
   });
 
-  const result = await tool.execute('simplify', { specId: SPEC_ID });
+  const result = await tool.execute('simplify', { specId: SPEC_ID }, undefined, vi.fn());
 
   expect(result.details).toMatchObject({ phase: WORKFLOW_PHASES.CANDIDATE_READY });
   expect(await readWorkflowState(paths.getWorkflowPath(SPEC_ID))).toMatchObject({
