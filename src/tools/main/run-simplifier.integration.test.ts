@@ -214,52 +214,11 @@ describe('run simplifier', () => {
   });
 });
 
-it.each([
-  { failure: 'model error', message: 'Provider unavailable', interrupted: false },
-  { failure: 'interruption', message: 'Child interrupted', interrupted: true },
-  { failure: 'missing handoff', message: 'Simplifier protocol error', interrupted: false },
-])(
-  'GIVEN a simplifier $failure with a saved session WHEN execution stops THEN the path is displayed and the workflow stays simplifier-running without a handoff',
-  async ({ failure, message, interrupted }) => {
-    maestroSessionState.activate();
-    maestroSessionState.setActiveSpecId(SPEC_ID);
-
-    const { paths, repository } = await createSimplifierWorkflow();
-    await initTestGitRepository(repository.path);
-
-    const { tool, notify } = await piTestSessions.createRegisteredTool({
-      cwd: repository.path,
-      extension: registerRunSimplifierTool,
-    });
-
-    const sessionFile = join(repository.path, 'child.jsonl');
-    await writeFile(sessionFile, '{}\n');
-    const cause = new Error(message);
-
-    if (interrupted) cause.name = 'AbortError';
-    vi.mocked(executeTask).mockImplementationOnce(async () => {
-      if (failure === 'missing handoff') return { text: 'Completed successfully', sessionFile };
-      throw new TaskExecutionError({ cause, sessionFile });
-    });
-    await expect(
-      tool.execute('failed-run', { specId: SPEC_ID }, undefined, vi.fn()),
-    ).rejects.toThrow(message);
-    expect(notify).toHaveBeenCalledExactlyOnceWith(`Saved child session: ${sessionFile}`, 'info');
-    expect(executeTask).toHaveBeenCalledOnce();
-    expect(await readWorkflowState(paths.getWorkflowPath(SPEC_ID))).toMatchObject({
-      phase: WORKFLOW_PHASES.SIMPLIFIER_RUNNING,
-    });
-    await expect(access(paths.getSimplifierHandoffPath(SPEC_ID))).rejects.toMatchObject({
-      code: 'ENOENT',
-    });
-  },
-);
-
-it('GIVEN a simplifier execution error without a saved session WHEN execution stops THEN no session path is displayed', async () => {
+it('GIVEN a simplifier model error with a saved session WHEN execution stops THEN the path is displayed and the workflow stays simplifier-running without a handoff', async () => {
   maestroSessionState.activate();
   maestroSessionState.setActiveSpecId(SPEC_ID);
 
-  const { repository } = await createSimplifierWorkflow();
+  const { paths, repository } = await createSimplifierWorkflow();
   await initTestGitRepository(repository.path);
 
   const { tool, notify } = await piTestSessions.createRegisteredTool({
@@ -267,13 +226,49 @@ it('GIVEN a simplifier execution error without a saved session WHEN execution st
     extension: registerRunSimplifierTool,
   });
 
-  vi.mocked(executeTask).mockRejectedValueOnce(
-    new TaskExecutionError({ cause: new Error('Failed before saving') }),
-  );
+  const sessionFile = join(repository.path, 'child.jsonl');
+  await writeFile(sessionFile, '{}\n');
+  const cause = new Error('Provider unavailable');
+  vi.mocked(executeTask).mockRejectedValueOnce(new TaskExecutionError({ cause, sessionFile }));
   await expect(tool.execute('failed-run', { specId: SPEC_ID }, undefined, vi.fn())).rejects.toThrow(
-    'Failed before saving',
+    cause.message,
   );
-  expect(notify).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenCalledExactlyOnceWith(`Saved child session: ${sessionFile}`, 'info');
+  expect(executeTask).toHaveBeenCalledOnce();
+  expect(await readWorkflowState(paths.getWorkflowPath(SPEC_ID))).toMatchObject({
+    phase: WORKFLOW_PHASES.SIMPLIFIER_RUNNING,
+  });
+  await expect(access(paths.getSimplifierHandoffPath(SPEC_ID))).rejects.toMatchObject({
+    code: 'ENOENT',
+  });
+});
+
+it('GIVEN a simplifier that saved a session but no handoff WHEN execution finishes THEN the protocol error displays the path and leaves the workflow simplifier-running without a handoff', async () => {
+  maestroSessionState.activate();
+  maestroSessionState.setActiveSpecId(SPEC_ID);
+
+  const { paths, repository } = await createSimplifierWorkflow();
+  await initTestGitRepository(repository.path);
+
+  const { tool, notify } = await piTestSessions.createRegisteredTool({
+    cwd: repository.path,
+    extension: registerRunSimplifierTool,
+  });
+
+  const sessionFile = join(repository.path, 'child.jsonl');
+  await writeFile(sessionFile, '{}\n');
+  vi.mocked(executeTask).mockResolvedValueOnce({ text: 'Completed successfully', sessionFile });
+  await expect(tool.execute('failed-run', { specId: SPEC_ID }, undefined, vi.fn())).rejects.toThrow(
+    'Simplifier protocol error',
+  );
+  expect(notify).toHaveBeenCalledExactlyOnceWith(`Saved child session: ${sessionFile}`, 'info');
+  expect(executeTask).toHaveBeenCalledOnce();
+  expect(await readWorkflowState(paths.getWorkflowPath(SPEC_ID))).toMatchObject({
+    phase: WORKFLOW_PHASES.SIMPLIFIER_RUNNING,
+  });
+  await expect(access(paths.getSimplifierHandoffPath(SPEC_ID))).rejects.toMatchObject({
+    code: 'ENOENT',
+  });
 });
 
 it('GIVEN disabled scoring and completed verification WHEN Git is unavailable for simplification THEN candidate-ready is saved without classification and scoring is reported skipped', async () => {

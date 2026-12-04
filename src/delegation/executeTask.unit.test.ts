@@ -454,6 +454,26 @@ describe('execute task', () => {
     expect(updates).toHaveBeenCalledTimes(updateCount);
   });
 
+  it('GIVEN no saved child session WHEN role environment preparation fails THEN the error is propagated without a session notification', async () => {
+    const { session, notify } = await piTestSessions.create({ extensions: [] });
+    vi.mocked(prepareSubagentEnvironment).mockRejectedValueOnce(
+      new Error('Environment unavailable'),
+    );
+
+    await expect(
+      executeRoleTask({
+        role: WORKFLOW_ROLES.BUILDER,
+        cwd: session.sessionManager.getCwd(),
+        model: 'activity-test/child',
+        thinkingLevel: 'off',
+        prompt: 'Run the offline task.',
+        ui: session.extensionRunner.createContext().ui,
+        piToolProgressCallback: vi.fn<AgentToolUpdateCallback>(),
+      }),
+    ).rejects.toThrow('Environment unavailable');
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it('GIVEN a native child with allocated progress WHEN extension startup fails THEN the error is reported, its subscription and timer are released, and late events are ignored', async () => {
     const message = createOfflineProgressMessage({ stopReason: 'stop', content: [] });
     const updates = vi.fn<AgentToolUpdateCallback>();

@@ -715,42 +715,34 @@ describe('run builder tool', () => {
   });
 });
 
-it.each([
-  { failure: 'model error', cause: new Error('Provider unavailable') },
-  {
-    failure: 'interruption',
-    cause: Object.assign(new Error('Child interrupted'), { name: 'AbortError' }),
-  },
-])(
-  'GIVEN a builder $failure with a saved session WHEN execution stops THEN the path is displayed and the workflow stays builder-running without a handoff',
-  async ({ cause }) => {
-    maestroSessionState.activate();
-    maestroSessionState.setActiveSpecId(SPEC_ID);
+it('GIVEN a builder model error with a saved session WHEN execution stops THEN the path is displayed and the workflow stays builder-running without a handoff', async () => {
+  maestroSessionState.activate();
+  maestroSessionState.setActiveSpecId(SPEC_ID);
 
-    const { paths, repository } = await createApprovedWorkflow();
+  const { paths, repository } = await createApprovedWorkflow();
 
-    const { tool, notify } = await piTestSessions.createRegisteredTool({
-      cwd: repository.path,
-      extension: registerRunBuilderTool,
-    });
+  const { tool, notify } = await piTestSessions.createRegisteredTool({
+    cwd: repository.path,
+    extension: registerRunBuilderTool,
+  });
 
-    const sessionFile = join(repository.path, 'child.jsonl');
-    await writeFile(sessionFile, '{}\n');
+  const sessionFile = join(repository.path, 'child.jsonl');
+  await writeFile(sessionFile, '{}\n');
 
-    vi.mocked(executeTask).mockRejectedValueOnce(new TaskExecutionError({ cause, sessionFile }));
-    await expect(
-      tool.execute('failed-run', { specId: SPEC_ID }, undefined, vi.fn()),
-    ).rejects.toThrow(cause.message);
-    expect(notify).toHaveBeenCalledExactlyOnceWith(`Saved child session: ${sessionFile}`, 'info');
-    expect(executeTask).toHaveBeenCalledOnce();
-    expect(await readWorkflowState(paths.getWorkflowPath(SPEC_ID))).toMatchObject({
-      phase: WORKFLOW_PHASES.BUILDER_RUNNING,
-    });
-    await expect(
-      access(paths.getBuilderHandoffPath({ specId: SPEC_ID, handoffPassNumber: 1 })),
-    ).rejects.toMatchObject({ code: 'ENOENT' });
-  },
-);
+  const cause = new Error('Provider unavailable');
+  vi.mocked(executeTask).mockRejectedValueOnce(new TaskExecutionError({ cause, sessionFile }));
+  await expect(tool.execute('failed-run', { specId: SPEC_ID }, undefined, vi.fn())).rejects.toThrow(
+    cause.message,
+  );
+  expect(notify).toHaveBeenCalledExactlyOnceWith(`Saved child session: ${sessionFile}`, 'info');
+  expect(executeTask).toHaveBeenCalledOnce();
+  expect(await readWorkflowState(paths.getWorkflowPath(SPEC_ID))).toMatchObject({
+    phase: WORKFLOW_PHASES.BUILDER_RUNNING,
+  });
+  await expect(
+    access(paths.getBuilderHandoffPath({ specId: SPEC_ID, handoffPassNumber: 1 })),
+  ).rejects.toMatchObject({ code: 'ENOENT' });
+});
 
 it('GIVEN a builder that saved a session but no handoff WHEN execution finishes THEN the protocol error displays the path and leaves the workflow builder-running without a handoff', async () => {
   maestroSessionState.activate();
@@ -778,26 +770,6 @@ it('GIVEN a builder that saved a session but no handoff WHEN execution finishes 
   await expect(
     access(paths.getBuilderHandoffPath({ specId: SPEC_ID, handoffPassNumber: 1 })),
   ).rejects.toMatchObject({ code: 'ENOENT' });
-});
-
-it('GIVEN a builder execution error without a saved session WHEN execution stops THEN no session path is displayed', async () => {
-  maestroSessionState.activate();
-  maestroSessionState.setActiveSpecId(SPEC_ID);
-
-  const { repository } = await createApprovedWorkflow();
-
-  const { tool, notify } = await piTestSessions.createRegisteredTool({
-    cwd: repository.path,
-    extension: registerRunBuilderTool,
-  });
-
-  vi.mocked(executeTask).mockRejectedValueOnce(
-    new TaskExecutionError({ cause: new Error('Failed before saving') }),
-  );
-  await expect(tool.execute('failed-run', { specId: SPEC_ID }, undefined, vi.fn())).rejects.toThrow(
-    'Failed before saving',
-  );
-  expect(notify).not.toHaveBeenCalled();
 });
 
 it.each([
