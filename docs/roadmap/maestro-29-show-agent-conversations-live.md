@@ -2,7 +2,7 @@
 type: Roadmap
 id: 'MAESTRO-29'
 title: 'Show agent conversations live'
-status: backlog
+status: completed
 ---
 
 ## Objective

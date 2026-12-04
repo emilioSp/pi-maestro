@@ -3,6 +3,11 @@
 This file summarizes meaningful changes to the codebase, including behavior, data formats, architecture, and development tools. Git tags identify version boundaries;
 GitHub Releases are not required.
 
+## 0.25.0
+
+- During `builder`, `verifier`, and `simplifier` `runs`, Pi now shows up to six recent activities: previews of public messages, tool calls, and their status. The display
+  also shows elapsed time.
+
 ## 0.24.0
 
 - `Maestro` can update project documentation, such as ADRs and roadmap entries, while drafting a `spec` without separate approval.
