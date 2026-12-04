@@ -102,7 +102,9 @@ export const registerRunSimplifierTool = (pi: ExtensionAPI): void => {
     description: RUN_SIMPLIFIER_TOOL.DESCRIPTION,
     executionMode: 'sequential',
     parameters: RunSimplifierToolParameters,
-    async execute(_toolCallId, { specId }, signal, onUpdate, context) {
+    async execute(_toolCallId, { specId }, signal, piToolProgressCallback, context) {
+      if (!piToolProgressCallback) throw new Error('Maestro requires a Pi tool progress callback.');
+
       const { paths, config, projectRoot } = await resolveToolRunContext(context.cwd);
 
       const workflowPath = paths.getWorkflowPath(specId);
@@ -156,7 +158,7 @@ export const registerRunSimplifierTool = (pi: ExtensionAPI): void => {
         thinkingLevel: config.simplifier.thinking,
         signal,
         ui: context.ui,
-        onUpdate,
+        piToolProgressCallback,
       });
 
       const result = await readSimplifierResult({ paths, specId, config, runningState: state });

@@ -131,7 +131,9 @@ export const registerRunVerifierTool = (pi: ExtensionAPI): void => {
     description: RUN_VERIFIER_TOOL.DESCRIPTION,
     executionMode: 'sequential',
     parameters: RunVerifierToolParameters,
-    async execute(_toolCallId, { specId }, signal, onUpdate, context) {
+    async execute(_toolCallId, { specId }, signal, piToolProgressCallback, context) {
+      if (!piToolProgressCallback) throw new Error('Maestro requires a Pi tool progress callback.');
+
       const { paths, config } = await resolveToolRunContext(context.cwd);
 
       const run = await prepareVerifierRun({ config, paths, specId });
@@ -145,7 +147,7 @@ export const registerRunVerifierTool = (pi: ExtensionAPI): void => {
         thinkingLevel: config.verifier.thinking,
         signal,
         ui: context.ui,
-        onUpdate,
+        piToolProgressCallback,
       });
 
       const result = await readVerifierResult({ paths, specId, config, runningState: run.state });

@@ -162,7 +162,9 @@ export const registerRunBuilderTool = (pi: ExtensionAPI): void => {
     description: RUN_BUILDER_TOOL.DESCRIPTION,
     executionMode: 'sequential',
     parameters: RunBuilderToolParameters,
-    async execute(_toolCallId, { specId }, signal, onUpdate, context) {
+    async execute(_toolCallId, { specId }, signal, piToolProgressCallback, context) {
+      if (!piToolProgressCallback) throw new Error('Maestro requires a Pi tool progress callback.');
+
       const { paths, config } = await resolveToolRunContext(context.cwd);
 
       const { projectRoot, state: builderRunningState } = await prepareBuilderRun({
@@ -181,7 +183,7 @@ export const registerRunBuilderTool = (pi: ExtensionAPI): void => {
         thinkingLevel: config.builder.thinking,
         signal,
         ui: context.ui,
-        onUpdate,
+        piToolProgressCallback,
       });
 
       const result = await readBuilderResult({ paths, specId, config, builderRunningState });

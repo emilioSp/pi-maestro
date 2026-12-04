@@ -281,7 +281,7 @@ it('GIVEN an approved proposal, nested-criteria spec, and design in Git WHEN bui
   );
 
   assertToolRegistered(runBuilderTool);
-  const built = await runBuilderTool.execute('test-call', { specId });
+  const built = await runBuilderTool.execute('test-call', { specId }, undefined, vi.fn());
   await session.extensionRunner.emitToolResult({
     type: 'tool_result',
     toolName: RUN_BUILDER_TOOL.NAME,
@@ -313,7 +313,7 @@ it('GIVEN an approved proposal, nested-criteria spec, and design in Git WHEN bui
   );
 
   assertToolRegistered(runVerifierTool);
-  const verified = await runVerifierTool.execute('test-call', { specId });
+  const verified = await runVerifierTool.execute('test-call', { specId }, undefined, vi.fn());
   await session.extensionRunner.emitToolResult({
     type: 'tool_result',
     toolName: RUN_VERIFIER_TOOL.NAME,
@@ -340,7 +340,7 @@ it('GIVEN an approved proposal, nested-criteria spec, and design in Git WHEN bui
   );
 
   assertToolRegistered(runSimplifierTool);
-  const simplified = await runSimplifierTool.execute('test-call', { specId });
+  const simplified = await runSimplifierTool.execute('test-call', { specId }, undefined, vi.fn());
   expect(simplified.details).toMatchObject({
     specId,
     phase: WORKFLOW_PHASES.SCORER_RUNNING,
@@ -627,9 +627,7 @@ it('GIVEN the builder reports an unavailable compiler WHEN its run finishes THEN
 
   assertToolRegistered(runBuilderTool);
 
-  const result = await runBuilderTool.execute('test-call', {
-    specId: SPEC_ID,
-  });
+  const result = await runBuilderTool.execute('test-call', { specId: SPEC_ID }, undefined, vi.fn());
 
   await session.extensionRunner.emitToolResult({
     type: 'tool_result',

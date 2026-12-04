@@ -32,6 +32,7 @@ Completed items describe their original goals and completion conditions, which m
 | MAESTRO-26         | [Exit Maestro mode automatically at workflow completion](maestro-26-exit-maestro-mode-automatically-at-workflow-completion.md)       | Completed |
 | MAESTRO-27         | [Make all implementation phases optional](maestro-27-make-all-implementation-phases-optional.md)                                     | Completed |
 | MAESTRO-28         | [Add Maestro role instructions alongside the other agents](maestro-28-add-maestro-role-instructions-alongside-the-other-agents.md)   | Backlog   |
+| MAESTRO-29         | [Show agent conversations live](maestro-29-show-agent-conversations-live.md)                                                         | Backlog   |
 | MAESTRO-FREE-1     | [Require Pi 1.5.0](maestro-free-1-require-pi-150.md)                                                                                 | Completed |
 | MAESTRO-FREE-2     | [Remove Maestro run timeouts](maestro-free-2-remove-maestro-run-timeouts.md)                                                         | Completed |
 | MAESTRO-FREE-PRE-3 | [Implement internal SDK delegation](maestro-free-pre-3-implement-internal-sdk-delegation.md)                                         | Completed |
